@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dashboard K3 &amp; Evakuasi Bencana</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    @keyframes pulse-red {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.5); }
+      50% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+    }
+    .alert-blink { animation: pulse-red 1.5s infinite; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 font-sans min-h-screen p-4 md:p-6">
+
+  <div class="max-w-7xl mx-auto">
+    <!-- HEADER & TRIGGER -->
+    <div class="bg-slate-900 text-white rounded-xl p-4 shadow-md flex flex-wrap items-center justify-between gap-3 mb-4">
+      <div>
+        <h1 class="text-lg font-bold tracking-tight">Dashboard K3 &amp; Evakuasi Bencana</h1>
+        <p class="text-xs text-slate-400">MPU: 2 detik &bull; MAX: 20 detik &bull; Prioritas Berbasis Riwayat Penyakit</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="flex items-center gap-2 bg-slate-800 px-3 py-1.5 rounded-full text-xs font-medium border border-slate-700">
+          <span id="status-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+          <span id="status-text">Menghubungkan ke EMQX...</span>
+        </div>
+        <button onclick="bukaModalTambah()" class="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold px-3 py-2 rounded-lg transition">
+          + Tambah Siswa
+        </button>
+        <button onclick="kirimTrigger('ON')" class="bg-red-600 hover:bg-red-500 text-white text-xs font-bold px-3 py-2 rounded-lg shadow transition">
+          🚨 AKTIFKAN BENCANA
+        </button>
+        <button onclick="kirimTrigger('OFF')" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-3 py-2 rounded-lg shadow transition">
+          🟢 STANDBY
+        </button>
+      </div>
+    </div>
+
+    <!-- BANNER MODE -->
+    <div id="banner-mode" class="bg-slate-200 text-slate-700 text-xs font-bold text-center py-2 rounded-lg mb-4">
+      STATUS SISTEM: STANDBY (Klik "AKTIFKAN BENCANA" untuk membangunkan seluruh gelang)
+    </div>
+
+    <!-- 3 KOLOM PRIORITAS K3 -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div class="bg-white rounded-xl shadow-sm border border-red-200 overflow-hidden">
+        <div class="bg-red-600 text-white px-4 py-3">
+          <h2 class="font-bold text-xs">1. BAHAYA (PRIORITAS UTAMA)</h2>
+          <p class="text-[10px] text-red-100">Jatuh / Hilang Deteksi (setelah normal) / SpO2 &lt;92% / HR &gt;120 atau &lt;50</p>
+        </div>
+        <div id="list-p1" class="p-3 space-y-2.5 min-h-[160px] bg-red-50/30"></div>
+      </div>
+
+      <div class="bg-white rounded-xl shadow-sm border border-amber-200 overflow-hidden">
+        <div class="bg-amber-400 text-slate-900 px-4 py-3">
+          <h2 class="font-bold text-xs">2. WASPADA</h2>
+          <p class="text-[10px] text-slate-800">Belum Pernah Terdeteksi / SpO2 92&ndash;94% / HR 101&ndash;120 atau 50&ndash;59</p>
+        </div>
+        <div id="list-p2" class="p-3 space-y-2.5 min-h-[160px] bg-amber-50/30"></div>
+      </div>
+
+      <div class="bg-white rounded-xl shadow-sm border border-emerald-200 overflow-hidden">
+        <div class="bg-emerald-600 text-white px-4 py-3">
+          <h2 class="font-bold text-xs">3. NORMAL / AMAN</h2>
+          <p class="text-[10px] text-emerald-100">HR 60&ndash;100 BPM &bull; SpO2 95&ndash;100% &bull; Tidak Jatuh</p>
+        </div>
+        <div id="list-p3" class="p-3 space-y-2.5 min-h-[160px] bg-emerald-50/20"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL TAMBAH / EDIT SISWA & PENYAKIT -->
+  <div id="modal-siswa" class="fixed inset-0 bg-slate-900/60 hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full overflow-hidden">
+      <div class="bg-slate-900 text-white px-4 py-3 flex justify-between items-center">
+        <h3 id="modal-title" class="font-bold text-xs">Data Siswa &amp; Riwayat Penyakit</h3>
+        <button onclick="tutupModal()" class="text-slate-400 hover:text-white text-base font-bold">&times;</button>
+      </div>
+      <form onsubmit="simpanSiswa(event)" class="p-4 space-y-3 text-xs">
+        <input type="hidden" id="edit-index" value="-1">
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">Device ID Gelang</label>
+          <input type="text" id="input-device-id" required class="w-full border border-slate-300 rounded-lg px-3 py-1.5 font-mono uppercase">
+        </div>
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">Nama Lengkap Siswa</label>
+          <input type="text" id="input-nama" required placeholder="Contoh: Budi Santoso" class="w-full border border-slate-300 rounded-lg px-3 py-1.5">
+        </div>
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">Pilih Riwayat Penyakit (Bisa lebih dari 1)</label>
+          <div class="grid grid-cols-2 gap-1.5 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+            <label class="flex items-center gap-1.5"><input type="checkbox" name="penyakit" value="Penyakit Jantung"> Penyakit Jantung (+7)</label>
+            <label class="flex items-center gap-1.5"><input type="checkbox" name="penyakit" value="Asma"> Asma (+6)</label>
+            <label class="flex items-center gap-1.5"><input type="checkbox" name="penyakit" value="Diabetes"> Diabetes (+4)</label>
+            <label class="flex items-center gap-1.5"><input type="checkbox" name="penyakit" value="Hipertensi"> Hipertensi (+4)</label>
+            <label class="flex items-center gap-1.5"><input type="checkbox" name="penyakit" value="Batu Ginjal"> Batu Ginjal (+2)</label>
+            <label class="flex items-center gap-1.5"><input type="checkbox" name="penyakit" value="Epilepsi"> Epilepsi (+5)</label>
+          </div>
+        </div>
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">Penyakit Lainnya (pisahkan koma jika lebih dari 1)</label>
+          <input type="text" id="input-penyakit-lain" placeholder="Contoh: Alergi debu, Sinus" class="w-full border border-slate-300 rounded-lg px-3 py-1.5">
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="tutupModal()" class="px-3 py-1.5 font-semibold text-slate-600 hover:bg-slate-100 rounded-lg">Batal</button>
+          <button type="submit" class="px-3.5 py-1.5 font-bold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg">Simpan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    const BOBOT_PENYAKIT = {
+      "Penyakit Jantung": 7,
+      "Asma": 6,
+      "Epilepsi": 5,
+      "Diabetes": 4,
+      "Hipertensi": 4,
+      "Batu Ginjal": 2
+    };
+
+    let daftarUser = [
+      {
+        device_id: "GELANG_01",
+        nama: "Siswa 1 (ESP32 Live)",
+        penyakit: ["Asma", "Diabetes"],
+        pernahTerdeteksi: false,
+        telemetry: {
+          jari_terpasang: false, bpm: 0, spo2: 0, akselerasi_g: 1.0,
+          jatuh: false, rssi: -100, lokasi: "Menunggu Aktivasi...", lastUpdateMpu: "-", lastUpdateMax: "-"
+        }
+      },
+      {
+        device_id: "GELANG_02",
+        nama: "Siswa 2",
+        penyakit: ["Batu Ginjal"],
+        pernahTerdeteksi: false,
+        telemetry: {
+          jari_terpasang: false, bpm: 0, spo2: 0, akselerasi_g: 1.0,
+          jatuh: false, rssi: -100, lokasi: "Menunggu Aktivasi...", lastUpdateMpu: "-", lastUpdateMax: "-"
+        }
+      }
+    ];
+
+    function hitungSkorPenyakit(listPenyakit) {
+      let total = 0;
+      listPenyakit.forEach(p => {
+        const nama = p.trim();
+        if (!nama) return;
+        total += BOBOT_PENYAKIT[nama] !== undefined ? BOBOT_PENYAKIT[nama] : 2;
+      });
+      return total;
+    }
+
+    function evaluasiK3(u) {
+      const t = u.telemetry;
+      const vitalAktif = t.jari_terpasang === true && t.bpm > 0;
+      const skorPenyakit = hitungSkorPenyakit(u.penyakit);
+      let skor = skorPenyakit;
+      let level = 3;
+      let alasan = [];
+
+      if (t.jatuh) {
+        skor += 20;
+        level = 1;
+        alasan.push(`Terdeteksi JATUH/TERTIMPA (${t.akselerasi_g} G)`);
+      }
+
+      if (!vitalAktif) {
+        if (u.pernahTerdeteksi) {
+          skor += 15;
+          level = 1;
+          alasan.push("Sensor HILANG / tidak terdeteksi setelah sebelumnya normal!");
+          return { level, badge: "BAHAYA", skor, skorPenyakit, alasan: alasan.join(" • ") };
+        } else if (!t.jatuh) {
+          return {
+            level: 2, badge: "WASPADA", skor: skorPenyakit + 1, skorPenyakit,
+            alasan: "Menunggu pembacaan awal sensor MAX30102"
+          };
+        }
+      }
+
+      if (vitalAktif) {
+        if (t.spo2 < 95) {
+          skor += (95 - t.spo2) * 2;
+          if (t.spo2 < 92) { level = Math.min(level, 1); alasan.push(`SpO2 Kritis (${t.spo2}%)`); }
+          else { level = Math.min(level, 2); alasan.push(`SpO2 Turun (${t.spo2}%)`); }
+        }
+        if (t.bpm > 100) {
+          skor += Math.floor((t.bpm - 100) / 5);
+          if (t.bpm > 120) { level = Math.min(level, 1); alasan.push(`HR Kritis (${t.bpm} BPM)`); }
+          else { level = Math.min(level, 2); alasan.push(`HR Panik (${t.bpm} BPM)`); }
+        } else if (t.bpm < 60) {
+          skor += Math.floor((60 - t.bpm) / 5);
+          if (t.bpm < 50) { level = Math.min(level, 1); alasan.push(`HR Sangat Rendah (${t.bpm} BPM)`); }
+          else { level = Math.min(level, 2); alasan.push(`HR Rendah (${t.bpm} BPM)`); }
+        }
+      }
+
+      const label = { 1: "BAHAYA", 2: "WASPADA", 3: "NORMAL" };
+      return {
+        level,
+        badge: label[level],
+        skor,
+        skorPenyakit,
+        alasan: alasan.length ? alasan.join(" • ") : "Kondisi Vital Stabil"
+      };
+    }
+
+    function render() {
+      const c = { 1: document.getElementById("list-p1"), 2: document.getElementById("list-p2"), 3: document.getElementById("list-p3") };
+      Object.values(c).forEach(el => el.innerHTML = "");
+
+      const urut = daftarUser
+        .map((u, idx) => ({ ...u, idx, h: evaluasiK3(u) }))
+        .sort((a, b) => a.h.level !== b.h.level ? a.h.level - b.h.level : b.h.skor - a.h.skor);
+
+      urut.forEach(u => {
+        const t = u.telemetry, h = u.h;
+        const border = h.level === 1 ? "border-red-500 alert-blink" : h.level === 2 ? "border-amber-400" : "border-slate-200";
+        const penyakitLabel = u.penyakit.length ? u.penyakit.join(", ") : "Tidak ada";
+
+        c[h.level].innerHTML += `
+          <div class="border-2 ${border} bg-white rounded-lg p-3 shadow-xs">
+            <div class="flex justify-between items-start gap-2">
+              <div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="font-bold text-xs">${u.nama}</span>
+                  <span class="text-[10px] font-mono text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded">${u.device_id}</span>
+                </div>
+                <p class="text-[10px] text-rose-700 font-semibold mt-0.5">Riwayat: ${penyakitLabel} (Bobot +${h.skorPenyakit})</p>
+              </div>
+              <div class="flex flex-col items-end gap-1">
+                <span class="text-[10px] font-bold bg-slate-800 text-white px-2 py-0.5 rounded">Skor: ${h.skor}</span>
+                <div class="flex gap-1">
+                  <button onclick="bukaModalEdit(${u.idx})" class="text-[9px] bg-slate-100 hover:bg-slate-200 px-1.5 py-0.5 rounded font-semibold">Edit</button>
+                  <button onclick="hapusSiswa(${u.idx})" class="text-[9px] bg-red-50 hover:bg-red-100 text-red-600 px-1.5 py-0.5 rounded font-semibold">Hapus</button>
+                </div>
+              </div>
+            </div>
+            <div class="mt-1.5 text-[11px] font-bold text-indigo-700 bg-indigo-50 px-2 py-1 rounded">
+              📍 Lokasi: ${t.lokasi} (${t.rssi} dBm)
+            </div>
+            <p class="mt-1.5 text-[11px] text-slate-700 font-medium">${h.alasan}</p>
+            <div class="grid grid-cols-3 gap-1.5 mt-2 text-center text-xs font-bold">
+              <div class="bg-slate-50 p-1 rounded border"><p class="text-[9px] text-slate-400 font-normal">BPM</p>${t.jari_terpasang ? t.bpm : '--'}</div>
+              <div class="bg-slate-50 p-1 rounded border"><p class="text-[9px] text-slate-400 font-normal">SpO2</p>${t.jari_terpasang ? t.spo2 + '%' : '--'}</div>
+              <div class="bg-slate-50 p-1 rounded border"><p class="text-[9px] text-slate-400 font-normal">G-Force</p>${t.jatuh ? 'JATUH!' : t.akselerasi_g + ' G'}</div>
+            </div>
+            <p class="text-[9px] text-slate-400 mt-1.5 text-right">MPU: ${t.lastUpdateMpu} &bull; MAX: ${t.lastUpdateMax}</p>
+          </div>`;
+      });
+    }
+
+    function bukaModalTambah() {
+      document.getElementById("modal-title").textContent = "Tambah Siswa Baru";
+      document.getElementById("edit-index").value = "-1";
+      document.getElementById("input-device-id").value = "GELANG_0" + (daftarUser.length + 1);
+      document.getElementById("input-nama").value = "";
+      document.querySelectorAll('input[name="penyakit"]').forEach(cb => cb.checked = false);
+      document.getElementById("input-penyakit-lain").value = "";
+      document.getElementById("modal-siswa").classList.remove("hidden");
+      document.getElementById("modal-siswa").classList.add("flex");
+    }
+
+    function bukaModalEdit(idx) {
+      const u = daftarUser[idx];
+      document.getElementById("modal-title").textContent = "Edit Siswa (" + u.device_id + ")";
+      document.getElementById("edit-index").value = idx;
+      document.getElementById("input-device-id").value = u.device_id;
+      document.getElementById("input-nama").value = u.nama;
+
+      const lain = [];
+      document.querySelectorAll('input[name="penyakit"]').forEach(cb => {
+        cb.checked = u.penyakit.includes(cb.value);
+      });
+      u.penyakit.forEach(p => {
+        if (BOBOT_PENYAKIT[p] === undefined) lain.push(p);
+      });
+      document.getElementById("input-penyakit-lain").value = lain.join(", ");
+
+      document.getElementById("modal-siswa").classList.remove("hidden");
+      document.getElementById("modal-siswa").classList.add("flex");
+    }
+
+    function tutupModal() {
+      document.getElementById("modal-siswa").classList.add("hidden");
+      document.getElementById("modal-siswa").classList.remove("flex");
+    }
+
+    function simpanSiswa(e) {
+      e.preventDefault();
+      const idx = parseInt(document.getElementById("edit-index").value);
+      const devId = document.getElementById("input-device-id").value.trim().toUpperCase();
+      const penyakitDipilih = [];
+      document.querySelectorAll('input[name="penyakit"]:checked').forEach(cb => penyakitDipilih.push(cb.value));
+
+      const tambahan = document.getElementById("input-penyakit-lain").value.split(",").map(s => s.trim()).filter(s => s);
+      const semuaPenyakit = [...penyakitDipilih, ...tambahan];
+
+      const dataBaru = {
+        device_id: devId,
+        nama: document.getElementById("input-nama").value.trim(),
+        penyakit: semuaPenyakit
+      };
+
+      const existingIdx = daftarUser.findIndex(u => u.device_id === devId);
+
+      if (idx !== -1) {
+        Object.assign(daftarUser[idx], dataBaru);
+      } else if (existingIdx !== -1) {
+        Object.assign(daftarUser[existingIdx], dataBaru);
+      } else {
+        daftarUser.push({
+          ...dataBaru,
+          pernahTerdeteksi: false,
+          telemetry: { jari_terpasang: false, bpm: 0, spo2: 0, akselerasi_g: 1.0, jatuh: false, rssi: -100, lokasi: "Menunggu...", lastUpdateMpu: "-", lastUpdateMax: "-" }
+        });
+      }
+      tutupModal();
+      render();
+    }
+
+    function hapusSiswa(idx) {
+      daftarUser.splice(idx, 1);
+      render();
+    }
+
+    // KONEKSI KE EMQX CLOUD SERVERLESS
+    const mqttClient = mqtt.connect("wss://w6862a8e.ala.asia-southeast1.emqxsl.com:8084/mqtt", {
+      username: "gelang_k3",
+      password: "K3SMART2026"
+    });
+
+    mqttClient.on("connect", () => {
+      document.getElementById("status-dot").className = "w-2.5 h-2.5 rounded-full bg-emerald-400";
+      document.getElementById("status-text").textContent = "Terhubung ke EMQX Cloud";
+      mqttClient.subscribe("smartbracelet/+/telemetry/#");
+    });
+
+    mqttClient.on("error", (err) => {
+      document.getElementById("status-dot").className = "w-2.5 h-2.5 rounded-full bg-red-500";
+      document.getElementById("status-text").textContent = "Gagal Koneksi EMQX";
+    });
+
+    function kirimTrigger(cmd) {
+      mqttClient.publish("smartbracelet/cmd", cmd);
+      const banner = document.getElementById("banner-mode");
+      if (cmd === "ON") {
+        banner.className = "bg-red-600 text-white text-xs font-bold text-center py-2 rounded-lg mb-4 animate-pulse";
+        banner.textContent = "🚨 MODE BENCANA AKTIF — MPU kirim tiap 2 detik • MAX kirim tiap 20 detik!";
+      } else {
+        banner.className = "bg-slate-200 text-slate-700 text-xs font-bold text-center py-2 rounded-lg mb-4";
+        banner.textContent = "STATUS SISTEM: STANDBY (Gelang menunggu trigger)";
+      }
+    }
+
+    mqttClient.on("message", (topic, msg) => {
+      try {
+        const d = JSON.parse(msg.toString());
+        const target = daftarUser.find(u => u.device_id === (d.device_id || "").toUpperCase());
+        if (!target) return;
+
+        const now = new Date().toLocaleTimeString("id-ID");
+        if (d.tipe === "mpu") {
+          target.telemetry.akselerasi_g = d.akselerasi_g;
+          target.telemetry.jatuh = d.jatuh;
+          target.telemetry.rssi = d.rssi;
+          target.telemetry.lokasi = d.lokasi;
+          target.telemetry.lastUpdateMpu = now;
+        } else if (d.tipe === "max") {
+          target.telemetry.jari_terpasang = d.jari_terpasang;
+          target.telemetry.bpm = d.bpm;
+          target.telemetry.spo2 = d.spo2;
+          target.telemetry.rssi = d.rssi;
+          target.telemetry.lokasi = d.lokasi;
+          target.telemetry.lastUpdateMax = now;
+
+          if (d.jari_terpasang === true && d.bpm > 0) {
+            target.pernahTerdeteksi = true;
+          }
+        }
+        render();
+      } catch (e) {}
+    });
+
+    render();
+  </script>
+</body>
+</html>
