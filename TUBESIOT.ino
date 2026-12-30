@@ -10,8 +10,8 @@
 #include <ArduinoJson.h>
 
 // 1. PIN I2C (ESP32-C3 SuperMini)
-#define I2C_SDA 8
-#define I2C_SCL 9
+#define I2C_SDA 6
+#define I2C_SCL 7
 
 // 2. KREDENSIAL WIFI & EMQX CLOUD
 const char* ssid1     = "samsung12";
