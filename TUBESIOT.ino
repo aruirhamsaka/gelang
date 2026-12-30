@@ -32,7 +32,7 @@ const char* topic_max = "smartbracelet/GELANG_01/telemetry/max";
 
 // 3. KALIBRASI KHUSUS PEMASANGAN DI PERGELANGAN TANGAN (WRIST)
 const long IR_THRESHOLD_WRIST = 50000; // Ambang deteksi kulit pergelangan tangan
-const byte LED_BRIGHTNESS     = 0x1F;  // Kecerahan sedang (aman & stabil untuk pergelangan tangan)
+const byte LED_BRIGHTNESS     = 0x7F;  // Kecerahan sedang (aman & stabil untuk pergelangan tangan)
 
 // 4. OBJEK & VARIABEL
 WiFiMulti wifiMulti;
